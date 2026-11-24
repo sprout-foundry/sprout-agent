@@ -1,10 +1,15 @@
 #!/bin/bash
 # review.sh — PR review mode.
 #
-# Builds a workflow JSON that wires the reviewer persona into sprout's
+# Builds a workflow JSON that wires a writable persona into sprout's
 # workflow engine, points it at the PR context, and runs a single-pass
 # review with budget enforcement. Posts review results as GitHub
 # status checks + inline comments.
+#
+# The reviewer must be able to write review.json/summary.md, so the
+# workflow uses the general persona rather than the read-only reviewer
+# persona (which intentionally drops write_file and would make the
+# output contract impossible to satisfy).
 #
 # Functions are intentionally defined after their use sites; shellcheck
 # doesn't see the run-time order, so silence the cosmetic warning.
@@ -93,7 +98,7 @@ run_sprout_agent() {
                --workflow-config "$WORKFLOW_JSON" \
                --no-web-ui \
                --no-stream \
-               --persona reviewer \
+               --persona general \
                --skip-prompt \
                --max-iterations "$EFFECTIVE_MAX_ITERATIONS" \
                --budget-usd "$EFFECTIVE_MAX_BUDGET_USD" \
@@ -193,16 +198,21 @@ if [ -f "$REVIEW_JSON" ]; then
     log_ok "Reviewer produced $(jq '.comments | length' "$REVIEW_JSON" 2>/dev/null || echo 0) comments"
     review_post_results "$PR_NUMBER" "$REVIEW_JSON" "$SUMMARY_MD"
     emit_output "success=true"
+    sprout_rc="$sprout_exit"
 else
+    # No review.json — the model could not be made to produce one even after
+    # the corrective rewrite. Fail the step loudly: a green job with nothing
+    # posted leaves a stale review verdict on the PR and hides the failure.
     log_err "Reviewer did not produce $REVIEW_JSON (exit=$sprout_exit)"
     emit_output "success=false"
+    sprout_rc=1
 fi
 
 emit_output "pr-number=$PR_NUMBER"
 # Surface spend so callers can build budgets on top of this action.
 emit_cost_output
 
-[ "$sprout_exit" -eq 0 ] || exit "$sprout_exit"
+[ "$sprout_rc" -eq 0 ] || exit "$sprout_rc"
 }
 
 review_main

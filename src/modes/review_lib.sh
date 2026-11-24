@@ -258,11 +258,11 @@ review_fetch_context() {
 
 # review_render_workflow_json — write $1 as the AgentWorkflowConfig for review.
 #
-# Wires subagent overrides for the reviewer persona. The reviewer persona
+# Wires subagent overrides for the review persona. The review persona
 # itself is the main step in the workflow; the orchestrator only loads it
 # to set up classification. Subagent overrides matter most here because the
-# reviewer IS the agent for this run — coder/reviewer overrides apply when
-# reviewer spawns further reviewers (we don't currently fan-out, but the
+# review persona IS the agent for this run — coder/reviewer overrides apply when
+# the review persona spawns further reviewers (we don't currently fan-out, but the
 # fields are reserved for future parallelism).
 review_render_workflow_json() {
     local out="$1"
@@ -302,7 +302,7 @@ review_render_workflow_json() {
                 prompt_file: $prompt_file,
                 provider: $provider,
                 model: $model,
-                persona: "reviewer",
+                persona: "general",
                 skip_prompt: true,
                 max_iterations: $max,
                 subagent_overrides: $overrides,
