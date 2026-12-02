@@ -440,53 +440,62 @@ review_post_results() {
             }))
         }')
 
-    local resp status
-    resp=$(curl --silent --max-time 60 \
-        "${hdr[@]}" -X POST \
-        "https://api.github.com/repos/${repo}/pulls/${pr_number}/reviews" \
-        -d "$payload" \
-        -w '\n%{http_code}')
-    status=$(printf '%s' "$resp" | tail -1)
-    # Capture the body for future error inspection. Kept available for log
-    # debugging via DEBUG=1.
-    [ "${DEBUG:-false}" = "true" ] && log_debug "review POST body: $(printf '%s' "$resp" | sed '$d')"
-
-    if [ "$status" -ge 200 ] && [ "$status" -lt 300 ]; then
+    if review_post_payload "$repo" "$pr_number" "$payload" "${hdr[@]}"; then
         log_ok "Review posted as PR review (event=$event)"
         return 0
     fi
 
-    # Common failure: bot owns the PR and is trying to REQUEST_CHANGES on
-    # its own PR. Per GitHub rules, that becomes COMMENT.
-    if [ "$event" = "REQUEST_CHANGES" ]; then
-        log_warn "POST failed ($status); retrying as COMMENT (likely self-authored PR)"
-        payload=$(printf '%s' "$payload" | jq '.event = "COMMENT"')
-        resp=$(curl --silent --max-time 60 \
-            "${hdr[@]}" -X POST \
-            "https://api.github.com/repos/${repo}/pulls/${pr_number}/reviews" \
-            -d "$payload" \
-            -w '\n%{http_code}')
-        status=$(printf '%s' "$resp" | tail -1)
-        if [ "$status" -ge 200 ] && [ "$status" -lt 300 ]; then
-            log_ok "Review posted as COMMENT (downgraded from REQUEST_CHANGES)"
+    # Inline comments on lines outside the PR's diff are refused (422) and
+    # take the whole review with them. Keep the verdict: post the same review
+    # with the comments in its body as file:line notes.
+    if [ "$filtered_count" -gt 0 ]; then
+        local folded
+        folded=$(review_fold_comments "$summary" "$comments_json")
+        payload=$(jq -n --arg body "$folded" --arg event "$event" '{body: $body, event: $event}')
+        log_warn "Review POST failed ($REVIEW_POST_STATUS); retrying with the comments in the review body"
+        if review_post_payload "$repo" "$pr_number" "$payload" "${hdr[@]}"; then
+            log_ok "Review posted with its comments in the body (event=$event)"
             return 0
         fi
     fi
 
-    # Last resort: post each comment individually. This produces visible
-    # inline comments even when the review-event POST fails for unrelated
-    # reasons.
-    log_warn "Review POST failed ($status); falling back to per-comment POSTs"
-    while read -r c; do
-        [ -z "$c" ] && continue
-        curl --fail --show-error --silent --max-time 30 \
-            "${hdr[@]}" -X POST \
-            "https://api.github.com/repos/${repo}/pulls/${pr_number}/comments" \
-            -d "$c" >/dev/null \
-            || log_warn "  Failed to post comment on $(printf '%s' "$c" | jq -r .path):$(printf '%s' "$c" | jq -r .line)"
-    done < <(printf '%s' "$comments_json" | jq -c '.[] | {path: .file, line: .line, side: (.side // "RIGHT"), body: .body}')
+    # A self-authored PR cannot be approved or have changes requested; the
+    # same review goes out as a COMMENT.
+    if [ "$event" != "COMMENT" ]; then
+        log_warn "Review POST failed ($REVIEW_POST_STATUS); retrying as COMMENT (likely self-authored PR)"
+        payload=$(printf '%s' "$payload" | jq '.event = "COMMENT"')
+        if review_post_payload "$repo" "$pr_number" "$payload" "${hdr[@]}"; then
+            log_ok "Review posted as COMMENT (downgraded from $event)"
+            return 0
+        fi
+    fi
 
-    log_ok "Fallback comment POST loop complete"
+    log_err "The review could not be posted to PR #$pr_number (last status $REVIEW_POST_STATUS)"
+    return 1
+}
+
+# review_post_payload — POSTs one review payload; sets REVIEW_POST_STATUS to
+# the HTTP status and succeeds on 2xx.
+review_post_payload() {
+    local repo="$1" pr_number="$2" payload="$3"
+    shift 3
+    local resp
+    resp=$(curl --silent --max-time 60 \
+        "$@" -X POST \
+        "https://api.github.com/repos/${repo}/pulls/${pr_number}/reviews" \
+        -d "$payload" \
+        -w '\n%{http_code}')
+    REVIEW_POST_STATUS=$(printf '%s' "$resp" | tail -1)
+    [ "${DEBUG:-false}" = "true" ] && log_debug "review POST body: $(printf '%s' "$resp" | sed '$d')"
+    [ "$REVIEW_POST_STATUS" -ge 200 ] 2>/dev/null && [ "$REVIEW_POST_STATUS" -lt 300 ]
+}
+
+# review_fold_comments — the summary followed by the inline comments as
+# file:line notes, for a review whose comments cannot be placed on the diff.
+review_fold_comments() {
+    local summary="$1" comments_json="$2"
+    printf '%s\n\n' "$summary"
+    printf '%s' "$comments_json" | jq -r '.[] | "**`\(.file):\(.line)`** \(.body)\n"'
 }
 
 # check_missing_diff_files — checks whether files added by `git diff` in

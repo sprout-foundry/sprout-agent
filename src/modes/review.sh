@@ -196,9 +196,14 @@ done
 # and we don't want to lose those comments.
 if [ -f "$REVIEW_JSON" ]; then
     log_ok "Reviewer produced $(jq '.comments | length' "$REVIEW_JSON" 2>/dev/null || echo 0) comments"
-    review_post_results "$PR_NUMBER" "$REVIEW_JSON" "$SUMMARY_MD"
-    emit_output "success=true"
-    sprout_rc="$sprout_exit"
+    if review_post_results "$PR_NUMBER" "$REVIEW_JSON" "$SUMMARY_MD"; then
+        emit_output "success=true"
+        sprout_rc="$sprout_exit"
+    else
+        # A review that never reached the PR must not leave a green job.
+        emit_output "success=false"
+        sprout_rc=1
+    fi
 else
     # No review.json — the model could not be made to produce one even after
     # the corrective rewrite. Fail the step loudly: a green job with nothing
