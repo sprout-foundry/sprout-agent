@@ -6,12 +6,12 @@ on:
   pull_request:
     branches: [main]
 
-# The fleet's CI jobs run in single-use VMs; the jobs run in an ubuntu
-# container (the default docker:cli image is alpine — no bash, no apt) and
-# install their own lint tools, as the GitHub workflow does on ubuntu-latest.
-# .github/workflows/self-test.yml is this workflow's GitHub copy: the git
-# host ignores .github once .forgejo exists, GitHub ignores .forgejo, so the
-# two run side by side until the source of truth moves.
+# The fleet's CI jobs run in single-use VMs in host mode (the runner image's
+# own toolchain); the jobs install their lint tools, as the GitHub workflow
+# does on ubuntu-latest. .github/workflows/self-test.yml is this workflow's
+# GitHub copy: the git host ignores .github once .forgejo exists, GitHub
+# ignores .forgejo, so the two run side by side until the source of truth
+# moves.
 
 concurrency:
   group: self-test-${{ github.ref }}
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   shellcheck:
     name: Shellcheck
-    runs-on: fleet:docker://ubuntu:24.04
+    runs-on: fleet
     steps:
       - uses: actions/checkout@v4
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shellcheck >/dev/null
@@ -33,7 +33,7 @@ jobs:
 
   validate-action-yml:
     name: Validate action.yml
-    runs-on: fleet:docker://ubuntu:24.04
+    runs-on: fleet
     steps:
       - uses: actions/checkout@v4
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-yaml >/dev/null
@@ -57,7 +57,7 @@ jobs:
 
   bash-syntax:
     name: Bash syntax check
-    runs-on: fleet:docker://ubuntu:24.04
+    runs-on: fleet
     steps:
       - uses: actions/checkout@v4
       - name: bash -n on all scripts
@@ -70,7 +70,7 @@ jobs:
 
   audit-findings:
     name: Audit findings extraction
-    runs-on: fleet:docker://ubuntu:24.04
+    runs-on: fleet
     steps:
       - uses: actions/checkout@v4
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq jq >/dev/null
