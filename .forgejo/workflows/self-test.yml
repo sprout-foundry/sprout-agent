@@ -26,9 +26,11 @@ jobs:
       - name: Lint all shell scripts
         run: |
           set -e
-          mapfile -t files < <(find scripts src -name '*.sh' -print)
-          echo "Linting ${#files[@]} files"
-          shellcheck -x --severity=warning "${files[@]}"
+          # No process substitution: the guest's /dev has no /dev/fd.
+          files=$(find scripts src -name '*.sh' -print)
+          echo "Linting $(printf '%s\n' "$files" | wc -l) files"
+          # shellcheck disable=SC2086  # the file list is word-split on purpose
+          shellcheck -x --severity=warning $files
 
   validate-action-yml:
     name: Validate action.yml
